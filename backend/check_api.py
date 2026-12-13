@@ -372,7 +372,12 @@ call("PUT", "/me/profile", {"birth_year": None, "birth_date": None}, token_a)
 s, b = call("POST", "/dur/check", {"item_seqs": [AGE_DRUG]}, token_a)
 check("태어난 해 없음 → age_unknown, 연령금기 판단 안 함", lambda: s == 200 and b["age_unknown"] is True and not any(f["type"] == "AGE" for f in b["findings"]), s)
 # 생년월일을 알면 생일에 따라 갈리는 경계도 정확히 판단한다
-born = f"{this_year - 12}-12-01"  # 아직 12번째 생일 전
+# 아직 12번째 생일 전: 내일이 12번째 생일인 사람 (실행 날짜와 상관없이 항상 생일 전, 12/13 수정)
+_bday = dt.date.today() + dt.timedelta(days=1)
+try:
+    born = _bday.replace(year=_bday.year - 12).isoformat()
+except ValueError:  # 2월 29일이 없는 해
+    born = dt.date(_bday.year - 12, 3, 1).isoformat()
 call("PUT", "/me/profile", {"birth_date": born}, token_a)
 s, b = call("POST", "/dur/check", {"item_seqs": [AGE_DRUG]}, token_a)
 age_notes = [f["condition_note"] or "" for f in b.get("findings", []) if f["type"] == "AGE"] if isinstance(b, dict) else []
