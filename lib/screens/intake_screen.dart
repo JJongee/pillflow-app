@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme.dart';
 import '../data/providers.dart';
+import '../data/reminders.dart';
 import '../models/models.dart';
 import '../data/adherence.dart';
 import '../data/custom_photos.dart';
@@ -30,6 +31,11 @@ class IntakeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final date = todayString();
     final value = ref.watch(intakesProvider(date));
+    // 시간표를 새로 받을 때마다 복용 알림을 다시 건다 (알림이 켜져 있을 때만).
+    // '오늘' 탭은 로그인 뒤 항상 살아 있어서, 시간표 화면에서 저장·삭제해도 여기서 반영됨
+    ref.listen<AsyncValue<List<ScheduleItem>>>(schedulesProvider, (_, next) {
+      next.whenData((items) => ref.read(remindersProvider.notifier).sync(items));
+    });
     final t = Theme.of(context).textTheme;
     // 직접 추가 항목 표시용: 시간표 id → 내 약 (배지·폰에 저장한 사진)
     final schedules = ref.watch(schedulesProvider).valueOrNull ?? const <ScheduleItem>[];

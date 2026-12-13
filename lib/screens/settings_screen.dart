@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/config.dart';
 import '../data/providers.dart';
+import '../data/reminders.dart';
 import '../data/text_size.dart';
 import '../models/models.dart';
 import 'my_info_screen.dart';
 import 'state_preview_screen.dart';
+import '../widgets/state_views.dart';
 
-/// 설정: 내 정보 · 글자 크게 보기 · 데이터 출처 · 이용 안내 · 실행 모드 · 로그아웃
+/// 설정: 내 정보 · 글자 크게 보기 · 복용 알림 · 데이터 출처 · 이용 안내 · 실행 모드 · 로그아웃
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -25,8 +27,32 @@ class SettingsScreen extends ConsumerWidget {
     );
     if (ok != true || !context.mounted) return;
     final auth = ref.read(authTokenProvider.notifier);
+    await Reminders.instance.cancelAll(); // 로그아웃하면 이 폰의 복용 알림도 지움 (설정 값은 남김)
+    if (!context.mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst); // 설정 화면 닫기
     auth.state = null; // → AuthGate 가 로그인 화면으로 전환
+  }
+
+  Future<void> _toggleReminders(BuildContext context, WidgetRef ref, bool on) async {
+    final n = ref.read(remindersProvider.notifier);
+    if (!on) {
+      await n.turnOff();
+      return;
+    }
+    try {
+      final items = await ref.read(schedulesProvider.future);
+      final ok = await n.turnOn(items);
+      if (!context.mounted) return;
+      if (!ok) {
+        showSnack(context, '알림 권한이 꺼져 있어요. 폰 설정 → 애플리케이션 → 필플로우 → 알림에서 허용해 주세요.');
+      } else if (items.isEmpty) {
+        showSnack(context, '알림을 켰어요. 시간표에 시간을 추가하면 그때부터 알려 드려요.');
+      } else {
+        showSnack(context, '알림을 켰어요. 하루 ${reminderSlots(items).length}번 알려 드려요.');
+      }
+    } catch (e) {
+      if (context.mounted) showSnack(context, e.toString());
+    }
   }
 
   @override
@@ -58,6 +84,14 @@ class SettingsScreen extends ConsumerWidget {
           subtitle: const Text('앱의 모든 글자를 크게 보여 줘요.'),
           value: ref.watch(largeTextProvider),
           onChanged: (v) => ref.read(largeTextProvider.notifier).set(v),
+        ),
+        header('알림'),
+        SwitchListTile(
+          secondary: const Icon(Icons.notifications_active_outlined),
+          title: const Text('복용 알림'),
+          subtitle: const Text('시간표에 정한 시간마다 폰으로 알려 줘요. 같은 시간 약은 한 번에 알려요.'),
+          value: ref.watch(remindersProvider),
+          onChanged: (v) => _toggleReminders(context, ref, v),
         ),
         header('데이터 출처'),
         const ListTile(

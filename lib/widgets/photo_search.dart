@@ -62,21 +62,27 @@ const _noise = [
   '병원', '의원', '약국', '처방', '조제', '복용', '복약', '식후', '식전', '취침', '하루', '1일', '회분',
   '환자', '성명', '주소', '전화', '보험', '본인부담', '금액', '영수', '발행', '교부', '유효기간', '사용기한',
   '제조', '번호', '보관', '주의', '효능', '효과', '용법', '용량', '성분', '함량', '첨가제', '설명서',
+  // 약 상자·약봉투의 안내 문구 ("어린이 보호용"이 '어린이용타스펜'으로 걸리던 사례)
+  '보호용', '안전포장', '의약품', '함부로', '약품명', '약품사진', '판매',
+  // 약봉투의 복용 시간·영수증 칸 ("① 아침"이 약 이름보다 크게 인쇄돼 후보를 차지하던 사례)
+  '아침', '점심', '저녁', '계산서', '합계', '물약', '약제비', '총액', '수납',
 ];
 
 /// 읽은 글자 줄 → 검색해 볼 후보
 ///  · '(' 뒤는 성분 설명이라 버림 ("타이레놀정500밀리그람(아세트아미노펜)" → "타이레놀정500밀리그람")
 ///  · 띄어쓰기·기호를 빼고, 한글이 2글자 이상 있는 줄만
 ///  · 봉투·처방전에 흔한 말이 들어간 줄과 날짜·전화번호, 함량·개수만 있는 줄은 뺌
-List<String> candidateQueries(List<String> lines, {int limit = 10}) {
-  final out = <String>[];
+///  · 약 이름처럼 끝나는 줄("리피토정10mg", "애니코프캡슐300mg")은 글자 크기와 상관없이 앞으로
+///    (약봉투는 약 이름보다 "① 아침"·약국 이름이 더 크게 인쇄돼 있어 후보에서 밀리던 문제)
+List<String> candidateQueries(List<String> lines, {int limit = 12}) {
+  final named = <String>[];
+  final others = <String>[];
   for (final raw in lines) {
     final s = cleanLine(raw);
-    if (s == null) continue;
-    if (!out.contains(s)) out.add(s);
-    if (out.length >= limit) break;
+    if (s == null || named.contains(s) || others.contains(s)) continue;
+    (looksLikeDrugName(s) ? named : others).add(s);
   }
-  return out;
+  return [...named, ...others].take(limit).toList();
 }
 
 /// 한 줄 정리 → 검색해 볼 말 (후보가 아니면 null)
@@ -87,7 +93,7 @@ String? cleanLine(String raw) {
   // 함량·개수만 있는 줄("500 밀리그람", "10정")은 약 이름이 아님 → 다른 약의 500mg이 걸리는 걸 막음
   final core = s
       .replaceAll(RegExp(r'\d+'), '')
-      .replaceAll(RegExp(r'밀리그람|밀리그램|마이크로그램|그램|밀리리터|리터|mg|ml|mL|정|캡슐|포|병|매|알'), '');
+      .replaceAll(RegExp(r'[밀일]리그[람램]|마이크로그[람램]|그[람램]|[밀일]리리터|리터|mg|ml|mL|정|캡슐|포|병|매|알'), '');
   if (RegExp(r'[가-힣]').allMatches(core).length < 2) return null;
   if (_noise.any(s.contains)) return null;
   if (RegExp(r'^\d').hasMatch(s) && RegExp(r'\d{4}').hasMatch(s)) return null; // 날짜·번호로 시작
@@ -172,6 +178,100 @@ String bestMatch(String read, List<String> names, {List<String> hints = const []
   return best;
 }
 
+/// 글자 모양 비교용: 한글을 자모로 풀고, 한글로 잘못 읽기 쉬운 영문·숫자는 비슷한 자모로
+/// ("다o래돌" → ㄷㅏㅇㄹㅐㄷㅗㄹ, "타이레놀" → ㅌㅏㅇㅣㄹㅔㄴㅗㄹ)
+const _cho = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+const _jung = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
+const _jong = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+const _lookAlike = {'o': 'ㅇ', 'O': 'ㅇ', '0': 'ㅇ', 'l': 'ㅣ', 'I': 'ㅣ', '|': 'ㅣ', '1': 'ㅣ'};
+
+List<String> toJamo(String s) {
+  final out = <String>[];
+  for (final r in s.runes) {
+    final ch = String.fromCharCode(r);
+    if (r >= 0xAC00 && r <= 0xD7A3) {
+      final c = r - 0xAC00;
+      out
+        ..add(_cho[c ~/ 588])
+        ..add(_jung[(c % 588) ~/ 28]);
+      if (c % 28 != 0) out.add(_jong[c % 28]);
+    } else if (_lookAlike.containsKey(ch)) {
+      out.add(_lookAlike[ch]!);
+    } else if (RegExp(r'[0-9A-Za-z]').hasMatch(ch)) {
+      out.add(ch.toLowerCase());
+    }
+  }
+  return out;
+}
+
+int _lcsList(List<String> a, List<String> b) {
+  final dp = List.filled(b.length + 1, 0);
+  for (final x in a) {
+    var prev = 0;
+    for (var j = 1; j <= b.length; j++) {
+      final cur = dp[j];
+      dp[j] = x == b[j - 1] ? prev + 1 : (dp[j] > dp[j - 1] ? dp[j] : dp[j - 1]);
+      prev = cur;
+    }
+  }
+  return dp[b.length];
+}
+
+/// 모양이 비슷해 잘못 읽기 쉬운 자모는 같은 것으로 봄 (ㅌ·ㄴ→ㄷ, ㅐ→ㅔ, ㅋ→ㄱ, ㅊ→ㅈ)
+const _sameShape = {'ㅌ': 'ㄷ', 'ㄸ': 'ㄷ', 'ㄴ': 'ㄷ', 'ㅐ': 'ㅔ', 'ㅒ': 'ㅖ', 'ㅋ': 'ㄱ', 'ㄲ': 'ㄱ', 'ㅊ': 'ㅈ', 'ㅉ': 'ㅈ'};
+List<String> _shapeKey(String s) => [for (final j in toJamo(s)) _sameShape[j] ?? j];
+
+/// 읽은 글자가 약 이름 앞부분과 자모 단위로 얼마나 닮았는지 (0~1)
+double shapeSimilarity(String read, String name) {
+  final r = _shapeKey(read);
+  if (r.isEmpty) return 0;
+  final k = _shapeKey(name.split(RegExp(r'[(\[（]')).first);
+  final head = k.length > r.length + 2 ? k.sublist(0, r.length + 2) : k;
+  return _lcsList(r, head) / r.length;
+}
+
+/// 큰 제목 글자를 잘못 읽었을 때("타이레놀" → "다o래돌"): 같은 사진의 다른 줄로 찾은 약들 중
+/// 제목과 모양이 가장 닮은 이름. 닮은 정도가 [min]보다 낮으면 null (억지로 고르지 않음)
+String? guessByShape(String title, List<String> pool, {List<String> hints = const [], double min = 0.7}) {
+  if (toJamo(title).length < 4 || pool.isEmpty) return null;
+  final nums = {for (final h in hints) ...RegExp(r'\d{2,}').allMatches(h).map((m) => m.group(0)!)};
+  // "10정"처럼 제형만 읽힌 줄 → 같은 제형 이름에 가산 (타이레놀정 vs 타이레놀산)
+  final forms = {
+    for (final h in hints) ...RegExp(r'(정|캡슐|과립|시럽|산|액)$').allMatches(h.replaceAll(RegExp(r'\s'), '')).map((m) => m.group(1)!)
+  };
+  String? best;
+  var bestScore = -1.0;
+  var bestShape = 0.0;
+  for (final n in pool) {
+    final key = n.split(RegExp(r'[(\[（]')).first;
+    final shape = shapeSimilarity(title, n);
+    final score = shape + nums.where(key.contains).length * 0.15 + forms.where(key.contains).length * 0.05;
+    if (score > bestScore) {
+      bestScore = score;
+      bestShape = shape;
+      best = n;
+    }
+  }
+  return bestShape >= min ? best : null;
+}
+
+/// 제목 줄을 못 찾았을 때, 다른 줄로 찾은 검색어들의 결과(각 100개까지)에서 모양으로 다시 찾기
+Future<PhotoCandidate?> findByShape(PillRepository repo, String title, List<String> foundQueries,
+    {List<String> hints = const []}) async {
+  for (final q in foundQueries) {
+    try {
+      final r = await repo.searchDrugs(q, page: 1, size: 100);
+      final name = guessByShape(title, [for (final d in r.items) d.itemName], hints: hints);
+      if (name != null) return PhotoCandidate(q, name, r.total, read: title);
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// 약 이름처럼 끝나는 줄 (정·캡슐·과립…) — 목록에서 못 찾으면 '목록에 없는 이름'으로 알려 줌
+bool looksLikeDrugName(String q) =>
+    RegExp(r'[가-힣]{2,}(정|캡슐|과립|시럽|액|연고|크림|겔|패취|패치)([0-9.]+(mg|g|ml|mL|밀리그[람램]|그[람램])?)*$').hasMatch(q);
+
 /// 한 줄로 후보 찾기 (못 찾으면 null)
 Future<PhotoCandidate?> findForLine(PillRepository repo, String q, {List<String> hints = const []}) async {
   for (final attempt in searchAttempts(q)) {
@@ -240,6 +340,7 @@ Future<String?> showPhotoSearch(BuildContext context, WidgetRef ref) async {
   );
 
   List<PhotoCandidate> found = [];
+  List<String> notListed = [];
   List<ScannedLine> scanned = []; // 사진에서 읽은 글자 (확인용)
   Size? imageSize;
   String? error;
@@ -255,11 +356,25 @@ Future<String?> showPhotoSearch(BuildContext context, WidgetRef ref) async {
     final queries = candidateQueries(lines);
     final repo = ref.read(repositoryProvider);
     final results = await Future.wait(queries.map((q) => findForLine(repo, q, hints: lines)));
+    // 가장 큰 글자(제목)를 잘못 읽어 못 찾았으면: 다른 줄로 찾은 약들 중 제목과 모양이 닮은 이름을 맨 앞에
+    // 제목 = 글자가 가장 큰 후보 줄 (약 이름 줄을 앞으로 당기기 전 순서)
+    final title = lines.map(cleanLine).whereType<String>().firstOrNull;
+    final titleAt = title == null ? -1 : queries.indexOf(title);
+    PhotoCandidate? byShape;
+    if (titleAt >= 0 && results[titleAt] == null) {
+      byShape = await findByShape(repo, title!, [for (final c in results.whereType<PhotoCandidate>()) c.query],
+          hints: lines);
+    }
     // 여러 줄이 같은 약으로 이어지면 한 번만
     final names = <String>{};
     found = [
-      for (final c in results.whereType<PhotoCandidate>())
+      for (final c in [if (byShape != null) byShape, ...results.whereType<PhotoCandidate>()])
         if (names.add(c.firstName)) c,
+    ];
+    // 약 이름처럼 보이는데 목록에 없는 줄 (처방약 봉투의 전문의약품 등)
+    notListed = [
+      for (var i = 0; i < queries.length; i++)
+        if (results[i] == null && looksLikeDrugName(queries[i]) && !(i == titleAt && byShape != null)) queries[i],
     ];
   } catch (e) {
     error = '사진에서 글자를 읽지 못했어요.';
@@ -274,6 +389,7 @@ Future<String?> showPhotoSearch(BuildContext context, WidgetRef ref) async {
     isScrollControlled: true,
     builder: (context) => _CandidateSheet(
       found: found,
+      notListed: notListed,
       scanned: scanned,
       imagePath: imagePath,
       imageSize: imageSize,
@@ -295,6 +411,7 @@ Color markColor(int i) => _markColors[i % _markColors.length];
 class _CandidateSheet extends StatelessWidget {
   const _CandidateSheet({
     required this.found,
+    this.notListed = const [],
     required this.scanned,
     required this.imagePath,
     this.imageSize,
@@ -302,6 +419,7 @@ class _CandidateSheet extends StatelessWidget {
     this.errorDetail,
   });
   final List<PhotoCandidate> found;
+  final List<String> notListed;
   final List<ScannedLine> scanned;
   final String imagePath;
   final Size? imageSize;
@@ -325,7 +443,7 @@ class _CandidateSheet extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
         child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), children: [
-          Text(found.isEmpty ? '약 이름을 찾지 못했어요' : '사진에서 찾은 약 이름',
+          Text(found.isEmpty ? (notListed.isEmpty ? '약 이름을 찾지 못했어요' : '목록에서 찾지 못한 약이에요') : '사진에서 찾은 약 이름',
               style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
           Text(
@@ -380,6 +498,25 @@ class _CandidateSheet extends StatelessWidget {
                 // 누르면 대표 이름으로 바로 검색 (괄호 속 성분은 빼고: "타이레놀정500밀리그람")
                 onTap: () => Navigator.pop(context, found[i].searchName),
               ),
+            ),
+          // 약 이름처럼 읽었지만 목록(e약은요)에 없는 이름: 처방약일 수 있음 → 직접 추가 안내 (판정하지 않음)
+          if (notListed.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Toss.grey100, borderRadius: BorderRadius.circular(12)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('약 목록에 없는 이름 ${notListed.length}개',
+                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700, color: Toss.grey700)),
+                const SizedBox(height: 4),
+                Text(notListed.join(', '), style: t.bodyMedium?.copyWith(color: Toss.grey700)),
+                const SizedBox(height: 6),
+                Text(
+                  '병원에서 처방받은 약은 공공 자료(e약은요)에 없을 수 있어요. 내 약 → 직접 추가로 등록하면 복용 관리는 할 수 있어요. '
+                  '직접 추가한 약은 함께 먹어도 되는지 확인에는 들어가지 않아요.',
+                  style: t.bodySmall?.copyWith(color: Toss.grey600, fontSize: 13, height: 1.45),
+                ),
+              ]),
             ),
           // 글자를 하나도 못 읽었을 때: 몇 줄 읽었는지·오류 내용을 작게 보여 줌 (원인 확인용)
           if (scanned.isEmpty)
